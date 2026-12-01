@@ -3,20 +3,21 @@ using Microsoft.EntityFrameworkCore;
 using WorksheetGen.Api.Data;
 using WorksheetGen.Api.Dtos.Worksheets;
 using WorksheetGen.Api.Mappings;
+using WorksheetGen.Api.Models;
 using WorksheetGen.Api.Services;
 
 namespace WorksheetGen.Api.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    public class WorksheetsController(AppDbContext db, ICurrentUser currentUser) : Controller
+    public class WorksheetsController(AppDbContext db, ICurrentUser currentUser) : ControllerBase
     {
         [HttpGet]
         public async Task<ActionResult<List<WorksheetSummaryResponse>>> GetMine(
             CancellationToken ct
         )
         {
-            var items = await db
+            List<WorksheetSummaryResponse> items = await db
                 .Worksheets.Where(w => w.OwnerId == currentUser.Id)
                 .OrderByDescending(w => w.CreatedAt)
                 .Select(w => new WorksheetSummaryResponse(
@@ -35,7 +36,7 @@ namespace WorksheetGen.Api.Controllers
         [HttpGet("{id:guid}")]
         public async Task<ActionResult<WorksheetResponse>> GetById(Guid id, CancellationToken ct)
         {
-            var worksheet = await db
+            Worksheet? worksheet = await db
                 .Worksheets.AsNoTracking()
                 .FirstOrDefaultAsync(
                     w => w.Id == id && (w.OwnerId == currentUser.Id || w.IsPublic),
@@ -52,14 +53,15 @@ namespace WorksheetGen.Api.Controllers
         public async Task<ActionResult<WorksheetResponse>> Generate(
             [FromBody] GenerateWorksheetRequest request,
             [FromServices] IWorksheetGeneratorService generatorService,
+            [FromServices] IFileStorageService storage,
             CancellationToken ct
         )
         {
-            string? sourceText = null;
+            List<SourceAttachment> attachments = new List<SourceAttachment>();
 
             if (request.SourceDocumentId.HasValue)
             {
-                var sourceDoc = await db.SourceDocuments.FirstOrDefaultAsync(
+                SourceDocument? sourceDoc = await db.SourceDocuments.FirstOrDefaultAsync(
                     d => d.Id == request.SourceDocumentId.Value && d.OwnerId == currentUser.Id,
                     ct
                 );
@@ -67,24 +69,19 @@ namespace WorksheetGen.Api.Controllers
                 if (sourceDoc is null)
                     return NotFound("Source document not found.");
 
-                sourceText = sourceDoc.ExtractedText;
-            }
-
-            AiGeneratedWorksheet aiResult;
-            try
-            {
-                aiResult = await generatorService.GenerateWorksheetAsync(request, sourceText, ct);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Problem(
-                    detail: ex.Message,
-                    statusCode: StatusCodes.Status503ServiceUnavailable,
-                    title: "AI Service Temporarily Overloaded"
+                byte[] fileBytes = await storage.ReadAsync(sourceDoc.StorageKey, ct);
+                attachments.Add(
+                    new SourceAttachment(sourceDoc.FileName, sourceDoc.ContentType, fileBytes)
                 );
             }
 
-            var createRequest = new CreateWorksheetRequest(
+            AiGeneratedWorksheet aiResult = await generatorService.GenerateWorksheetAsync(
+                request,
+                attachments,
+                ct
+            );
+
+            CreateWorksheetRequest createRequest = new CreateWorksheetRequest(
                 Title: aiResult.Title,
                 Subject: aiResult.Subject,
                 Topic: aiResult.Topic,
@@ -103,7 +100,7 @@ namespace WorksheetGen.Api.Controllers
                     .ToList()
             );
 
-            var worksheet = createRequest.ToEntity(currentUser.Id);
+            Worksheet worksheet = createRequest.ToEntity(currentUser.Id);
             db.Worksheets.Add(worksheet);
             await db.SaveChangesAsync(ct);
 

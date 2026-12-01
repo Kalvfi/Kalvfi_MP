@@ -14,7 +14,7 @@ namespace WorksheetGen.Api.Services
     {
         public async Task<AiGeneratedWorksheet> GenerateWorksheetAsync(
             GenerateWorksheetRequest request,
-            string? extractedSourceText,
+            List<SourceAttachment> attachments,
             CancellationToken cancellationToken = default
         )
         {
@@ -23,6 +23,41 @@ namespace WorksheetGen.Api.Services
                 geminiOptions.Value.Model,
                 .. geminiOptions.Value.FallbackModels.Where(m => m != geminiOptions.Value.Model),
             ];
+
+            List<AIContent> userContents = new List<AIContent>();
+
+            if (attachments is { Count: > 0 })
+            {
+                foreach (SourceAttachment attachment in attachments)
+                {
+                    userContents.Add(
+                        new DataContent(attachment.Data, attachment.ContentType)
+                        {
+                            Name = attachment.FileName,
+                        }
+                    );
+                }
+            }
+
+            userContents.Add(
+                new TextContent(
+                    $"""
+                    Subject: {request.Subject}
+                    Topic: {request.Topic}
+                    Grade Level: {request.GradeLevel}
+                    Number of questions: {request.QuestionCount}
+                    Allowed question types: {string.Join(", ", request.QuestionTypes)}
+                    Include correct answers: {request.IncludeAnswers}
+                    Assign points per question: {request.IncludePoints}
+                    Teacher notes: {request.AdditionalNotes ?? "None"}
+
+                    Additional Source Material:
+                    {(attachments.Count > 0
+                        ? "Use the attached source file(s) above as the primary material."
+                        : "No source material provided.")}
+                    """
+                )
+            );
 
             List<ChatMessage> messages =
             [
@@ -34,24 +69,7 @@ namespace WorksheetGen.Api.Services
                     Respond in the language of the source material or topic (default to Czech if unspecified).
                     """
                 ),
-                new ChatMessage(
-                    ChatRole.User,
-                    $"""
-                    Subject: {request.Subject}
-                    Topic: {request.Topic}
-                    Grade Level: {request.GradeLevel}
-                    Number of questions: {request.QuestionCount}
-                    Allowed question types: {string.Join(", ", request.QuestionTypes)}
-                    Include correct answers: {request.IncludeAnswers}
-                    Assign points per question: {request.IncludePoints}
-                    Teacher notes: {request.AdditionalNotes ?? "None"}
-
-                    Source Material:
-                    {extractedSourceText
-                    ?? request.RawSourceText
-                    ?? "No external text provided; generate based on the topic."}
-                    """
-                ),
+                new ChatMessage(ChatRole.User, userContents),
             ];
 
             ChatOptions chatOptions = new ChatOptions { Temperature = 0.4f };
@@ -129,23 +147,28 @@ namespace WorksheetGen.Api.Services
 
         private static bool IsTransientCapacityError(Exception ex)
         {
+            HashSet<string> keyWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "503",
+                "429",
+                "UNAVAILABLE",
+                "RESOURCE_EXHAUSTED",
+                "resource exhausted",
+                "high demand",
+                "heavy traffic",
+                "overloaded",
+                "too many requests",
+                "rate limit",
+                "rate-limit",
+                "rate_limit",
+                "quota",
+                "temporarily unavailable",
+                "capacity",
+            };
+
             string exText = ex.ToString();
 
-            return exText.Contains("503", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("429", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("UNAVAILABLE", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("resource exhausted", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("high demand", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("heavy traffic", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("overloaded", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("rate-limit", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("quota", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("temporarily unavailable", StringComparison.OrdinalIgnoreCase)
-                || exText.Contains("capacity", StringComparison.OrdinalIgnoreCase);
+            return keyWords.Any(exText.Contains);
         }
     }
 }

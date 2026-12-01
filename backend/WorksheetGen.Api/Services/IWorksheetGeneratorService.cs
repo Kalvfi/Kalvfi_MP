@@ -6,7 +6,7 @@ namespace WorksheetGen.Api.Services
     {
         Task<AiGeneratedWorksheet> GenerateWorksheetAsync(
             GenerateWorksheetRequest request,
-            string? extractedSourceText,
+            List<SourceAttachment> attachments,
             CancellationToken cancellationToken = default
         );
     }

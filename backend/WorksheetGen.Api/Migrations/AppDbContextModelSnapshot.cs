@@ -33,11 +33,7 @@ namespace WorksheetGen.Api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<string>("ExtractedText")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("FileName")
@@ -51,11 +47,18 @@ namespace WorksheetGen.Api.Migrations
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UploadedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerId");
 
-                    b.ToTable("SourceDocuments", (string)null);
+                    b.ToTable("SourceDocuments");
                 });
 
             modelBuilder.Entity("WorksheetGen.Api.Models.User", b =>
@@ -81,7 +84,7 @@ namespace WorksheetGen.Api.Migrations
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
 
                     b.HasData(
                         new
@@ -128,7 +131,7 @@ namespace WorksheetGen.Api.Migrations
 
                     b.HasIndex("IsPublic", "CreatedAt");
 
-                    b.ToTable("Worksheets", (string)null);
+                    b.ToTable("Worksheets");
                 });
 
             modelBuilder.Entity("WorksheetGen.Api.Models.SourceDocument", b =>
@@ -157,7 +160,7 @@ namespace WorksheetGen.Api.Migrations
                             b1.Property<int>("__synthesizedOrdinal")
                                 .ValueGeneratedOnAdd();
 
-                            b1.Property<string>("Answer");
+                            b1.Property<string>("CorrectAnswer");
 
                             b1.PrimitiveCollection<string>("Options")
                                 .IsRequired();
@@ -166,7 +169,7 @@ namespace WorksheetGen.Api.Migrations
 
                             b1.Property<int>("Points");
 
-                            b1.Property<string>("Text")
+                            b1.Property<string>("Prompt")
                                 .IsRequired();
 
                             b1.Property<string>("Type")
@@ -174,7 +177,7 @@ namespace WorksheetGen.Api.Migrations
 
                             b1.HasKey("WorksheetId", "__synthesizedOrdinal");
 
-                            b1.ToTable("Worksheets", (string)null);
+                            b1.ToTable("Worksheets");
 
                             b1
                                 .ToJson("Questions")

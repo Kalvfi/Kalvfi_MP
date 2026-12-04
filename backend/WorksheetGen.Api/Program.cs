@@ -52,6 +52,8 @@ public partial class Program
         builder.Services.AddScoped<ICurrentUser, DevCurrentUser>();
         builder.Services.AddScoped<IWorksheetGeneratorService, GeminiWorksheetGeneratorService>();
 
+        builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
+
         var app = builder.Build();
 
         // Configure the HTTP request pipeline.

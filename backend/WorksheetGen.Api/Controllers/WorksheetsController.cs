@@ -59,20 +59,28 @@ namespace WorksheetGen.Api.Controllers
         {
             List<SourceAttachment> attachments = new List<SourceAttachment>();
 
-            if (request.SourceDocumentId.HasValue)
+            if (request.SourceDocumentIds is { Length: > 0 } sourceIds)
             {
-                SourceDocument? sourceDoc = await db.SourceDocuments.FirstOrDefaultAsync(
-                    d => d.Id == request.SourceDocumentId.Value && d.OwnerId == currentUser.Id,
-                    ct
-                );
+                Guid[] distinctIds = sourceIds.Distinct().ToArray();
+                Dictionary<Guid, SourceDocument> sourceDocuments = await db
+                    .SourceDocuments.AsNoTracking()
+                    .Where(d => d.OwnerId == currentUser.Id && distinctIds.Contains(d.Id))
+                    .ToDictionaryAsync(d => d.Id, ct);
 
-                if (sourceDoc is null)
+                if (
+                    sourceDocuments.Count != distinctIds.Length
+                    || sourceDocuments.Values.Any(d => string.IsNullOrEmpty(d.StorageKey))
+                )
                     return NotFound("Source document not found.");
 
-                byte[] fileBytes = await storage.ReadAsync(sourceDoc.StorageKey, ct);
-                attachments.Add(
-                    new SourceAttachment(sourceDoc.FileName, sourceDoc.ContentType, fileBytes)
-                );
+                foreach (Guid sourceId in distinctIds)
+                {
+                    SourceDocument sourceDoc = sourceDocuments[sourceId];
+                    byte[] fileBytes = await storage.ReadAsync(sourceDoc.StorageKey, ct);
+                    attachments.Add(
+                        new SourceAttachment(sourceDoc.FileName, sourceDoc.ContentType, fileBytes)
+                    );
+                }
             }
 
             AiGeneratedWorksheet aiResult = await generatorService.GenerateWorksheetAsync(

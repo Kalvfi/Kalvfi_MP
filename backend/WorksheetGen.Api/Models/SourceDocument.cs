@@ -7,7 +7,7 @@
         public string ContentType { get; set; } = string.Empty;
         public long SizeBytes { get; set; }
         public string StorageKey { get; set; } = string.Empty;
-        public string? ExtractedText { get; set; };
+        public string? ExtractedText { get; set; }
         public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
 
         public Guid OwnerId { get; set; }

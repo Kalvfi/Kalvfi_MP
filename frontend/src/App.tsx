@@ -1,110 +1,121 @@
-import { useState } from 'react';
-import { GoogleGenAI } from '@google/genai';
+import {
+  BrowserRouter,
+  Link,
+  NavLink,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+} from 'react-router';
+import GenerateView from './views/GenerateView';
+import { LuLogIn, LuLogOut, LuRadiation, LuUndo } from 'react-icons/lu';
 
-export default function App() {
-  const [worksheetContent, setWorksheetContent] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+const pages = [
+  {
+    path: '/generate',
+    label: 'Generovat',
+    icon: LuRadiation,
+    Component: GenerateView,
+  },
+];
 
-  const handleGenerate = async (formData: FormData) => {
-    const gradeLevel = formData.get('gradeLevel')?.toString().trim();
-    const subject = formData.get('subject')?.toString().trim();
-    const topic = formData.get('topic')?.toString().trim();
+type AppProps = {
+  onLogout?: () => void;
+};
 
-    if (!gradeLevel || !subject || !topic) {
-      setError('Please fill out all fields.');
-      return;
-    }
-
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      setError('Missing VITE_GEMINI_API_KEY in environment configuration.');
-      return;
-    }
-
-    setIsStreaming(true);
-    setError(null);
-    setWorksheetContent('');
-
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      const prompt = `Create a 10-question ${subject} worksheet for ${gradeLevel} grade students covering ${topic}.`;
-
-      const stream = await ai.interactions.create({
-        model: 'gemini-3.8-flash',
-        input: prompt,
-        stream: true,
-      });
-
-      for await (const event of stream) {
-        if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
-          const chunk = event.delta.text ?? '';
-          setWorksheetContent((prev) => prev + chunk);
-        }
-      }
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'An error occurred during generation.';
-      setError(message);
-    } finally {
-      setIsStreaming(false);
-    }
-  };
-
+function AppLayout({ onLogout }: AppProps) {
   return (
-    <div className="p-6 max-w-2xl mx-auto font-sans">
-      <h2 className="text-2xl font-bold mb-6">AI Worksheet Generator</h2>
+    <div className="flex min-h-screen bg-stone-50 text-stone-900">
+      <aside className="sticky top-0 flex h-dvh w-40 shrink-0 flex-col border-r border-stone-200 bg-white p-3 sm:w-56 sm:p-4">
+        <Link to="/generate" className="mb-6 px-3 text-lg font-semibold">
+          PL Generator
+        </Link>
 
-      <form action={handleGenerate} className="flex flex-col gap-4">
-        <div className="flex gap-4">
-          <input
-            type="text"
-            name="gradeLevel"
-            defaultValue="10th"
-            placeholder="Grade Level"
-            required
-            className="border p-2 rounded flex-1"
-          />
-          <input
-            type="text"
-            name="subject"
-            defaultValue="Computer Science"
-            placeholder="Subject"
-            required
-            className="border p-2 rounded flex-1"
-          />
+        <nav aria-label="Main navigation" className="flex flex-col gap-1">
+          {pages.map(({ path, label, icon }) => (
+            <NavLink
+              key={path}
+              to={path}
+              className={({ isActive }) =>
+                `flex items-center rounded-md px-3 py-2 text-sm font-medium ${
+                  isActive
+                    ? 'bg-teal-50 text-teal-800'
+                    : 'text-stone-600 hover:bg-stone-100'
+                }`
+              }>
+              {icon.apply(null, [{ className: 'inline-block mr-2' }])}
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="mt-auto border-t border-stone-200 pt-3">
+          {onLogout ? (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex items-center w-full rounded-md px-3 py-2 text-left text-sm hover:bg-stone-100">
+              <LuLogOut className="inline-block mr-2" />
+              Odhlásit se
+            </button>
+          ) : (
+            <NavLink
+              to="/login"
+              className="flex items-center rounded-md px-3 py-2 text-sm hover:bg-stone-100">
+              <LuLogIn className="inline-block mr-2" />
+              Přihlásit se
+            </NavLink>
+          )}
         </div>
+      </aside>
 
-        <input
-          type="text"
-          name="topic"
-          defaultValue="Sorting Algorithms"
-          placeholder="Specific Topic"
-          required
-          className="border p-2 rounded w-full"
-        />
-
-        <button
-          type="submit"
-          disabled={isStreaming}
-          className="bg-blue-600 text-white px-4 py-2 rounded font-medium disabled:opacity-50 transition-opacity">
-          {isStreaming ? 'Streaming Worksheet...' : 'Generate Worksheet'}
-        </button>
-      </form>
-
-      {error && (
-        <div className="mt-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-lg text-sm">
-          {error}
-        </div>
-      )}
-
-      {worksheetContent && (
-        <div className="mt-8 p-6 bg-gray-50 border rounded-lg whitespace-pre-wrap text-left shadow-sm leading-relaxed">
-          {worksheetContent}
-        </div>
-      )}
+      <main className="min-w-0 flex-1 p-4 sm:p-8">
+        <Outlet />
+      </main>
     </div>
+  );
+}
+
+function LoginView() {
+  return (
+    <section>
+      <h1 className="text-2xl font-semibold">Přihlášení</h1>
+      <p className="mt-2 text-stone-600">
+        Přihlášení přes Google bude dostupné později.
+      </p>
+    </section>
+  );
+}
+
+function NotFoundView() {
+  return (
+    <section>
+      <h1 className="text-2xl font-semibold">Stránka nenalezena</h1>
+      <Link
+        to="/generate"
+        className="mt-2 inline-block text-teal-800 underline">
+        <LuUndo className="inline-block mr-1" />
+        Zpět na generátor
+      </Link>
+    </section>
+  );
+}
+
+export default function App({ onLogout }: AppProps) {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<AppLayout onLogout={onLogout} />}>
+          <Route index element={<Navigate to="/generate" replace />} />
+
+          {pages.map(({ path, Component }) => (
+            <Route key={path} path={path} element={<Component />} />
+          ))}
+
+          <Route path="/login" element={<LoginView />} />
+          <Route path="*" element={<NotFoundView />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
   );
 }

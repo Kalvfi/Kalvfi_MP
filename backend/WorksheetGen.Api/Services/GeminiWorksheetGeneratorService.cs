@@ -78,7 +78,7 @@ namespace WorksheetGen.Api.Services
             foreach (string modelId in modelsToTry)
             {
                 using CancellationTokenSource perModelCts = new CancellationTokenSource(
-                    TimeSpan.FromSeconds(25)
+                    TimeSpan.FromSeconds(30)
                 );
                 using CancellationTokenSource linkedCts =
                     CancellationTokenSource.CreateLinkedTokenSource(

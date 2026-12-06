@@ -1,110 +1,257 @@
-import { useState } from 'react';
-import { GoogleGenAI } from '@google/genai';
+import { useRef, useState, type SyntheticEvent } from 'react';
+
+const questionTypes = {
+  MultipleChoice: 'Výběr z možností',
+  TrueFalse: 'Pravda / nepravda',
+  ShortAnswer: 'Krátká odpověď',
+  FillInTheBlank: 'Doplňování',
+  Matching: 'Přiřazování',
+  Open: 'Otevřená otázka',
+};
+
+type Worksheet = {
+  title: string;
+  questions: {
+    order: number;
+    prompt: string;
+    options: string[];
+    correctAnswer: string | null;
+    points: number;
+  }[];
+};
+
+async function post<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await fetch(path, { ...init, method: 'POST' });
+  if (!response.ok) {
+    const message = response.headers.get('content-type')?.includes('text/plain')
+      ? await response.text()
+      : '';
+    throw new Error(
+      message || `Požadavek se nezdařil (HTTP ${response.status}).`,
+    );
+  }
+  return response.json();
+}
+
+const inputClass =
+  'mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2';
 
 export default function GenerateView() {
-  const [worksheetContent, setWorksheetContent] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    worksheet: Worksheet;
+    showPoints: boolean;
+  } | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const uploaded = useRef(new Map<File, string>());
+  const submitting = useRef(false);
 
-  const handleGenerate = async (formData: FormData) => {
-    const gradeLevel = formData.get('gradeLevel')?.toString().trim();
-    const subject = formData.get('subject')?.toString().trim();
-    const topic = formData.get('topic')?.toString().trim();
+  async function handleGenerate(
+    event: SyntheticEvent<HTMLFormElement, SubmitEvent>,
+  ) {
+    event.preventDefault();
+    if (submitting.current) return;
 
-    if (!gradeLevel || !subject || !topic) {
-      setError('Please fill out all fields.');
+    const form = new FormData(event.currentTarget);
+    const subject = String(form.get('subject')).trim();
+    const topic = String(form.get('topic')).trim();
+    const gradeLevel = String(form.get('gradeLevel')).trim();
+    const selectedTypes = form.getAll('questionTypes');
+
+    if (!subject || !topic || !gradeLevel || selectedTypes.length === 0) {
+      setError(
+        'Vyplňte předmět, téma a ročník a vyberte alespoň jeden typ otázky.',
+      );
       return;
     }
 
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      setError('Missing VITE_GEMINI_API_KEY in environment configuration.');
-      return;
-    }
-
-    setIsStreaming(true);
-    setError(null);
-    setWorksheetContent('');
+    submitting.current = true;
+    setPending(true);
+    setError('');
 
     try {
-      const ai = new GoogleGenAI({ apiKey });
-      const prompt = `Create a 10-question ${subject} worksheet for ${gradeLevel} grade students covering ${topic}.`;
+      const sourceDocumentIds: string[] = [];
+      for (const file of files) {
+        let id = uploaded.current.get(file);
+        if (!id) {
+          const body = new FormData();
+          body.append('file', file);
+          try {
+            const source = await post<{ id: string }>('/api/sources', { body });
+            id = source.id;
+            uploaded.current.set(file, id);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : '';
+            throw new Error(
+              `Soubor „${file.name}“ se nepodařilo nahrát. ${reason}`,
+              {
+                cause: err,
+              },
+            );
+          }
+        }
+        sourceDocumentIds.push(id);
+      }
 
-      const stream = await ai.interactions.create({
-        model: 'gemini-3.8-flash',
-        input: prompt,
-        stream: true,
+      const worksheet = await post<Worksheet>('/api/worksheets/generate', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject,
+          topic,
+          gradeLevel,
+          sourceDocumentIds,
+          questionCount: Number(form.get('questionCount')),
+          questionTypes: selectedTypes,
+          includeAnswers: form.has('includeAnswers'),
+          includePoints: form.has('includePoints'),
+          additionalNotes: String(form.get('additionalNotes')).trim() || null,
+        }),
       });
 
-      for await (const event of stream) {
-        if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
-          const chunk = event.delta.text ?? '';
-          setWorksheetContent((prev) => prev + chunk);
-        }
-      }
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'An error occurred during generation.';
-      setError(message);
+      setResult({ worksheet, showPoints: form.has('includePoints') });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Generování se nezdařilo.');
     } finally {
-      setIsStreaming(false);
+      submitting.current = false;
+      setPending(false);
     }
-  };
+  }
 
   return (
-    <div className="p-6 max-w-2xl mx-auto font-sans">
-      <h2 className="text-2xl font-bold mb-6">AI Worksheet Generator</h2>
-
-      <form action={handleGenerate} className="flex flex-col gap-4">
-        <div className="flex gap-4">
-          <input
-            type="text"
-            name="gradeLevel"
-            defaultValue="10th"
-            placeholder="Grade Level"
-            required
-            className="border p-2 rounded flex-1"
-          />
-          <input
-            type="text"
-            name="subject"
-            defaultValue="Computer Science"
-            placeholder="Subject"
-            required
-            className="border p-2 rounded flex-1"
-          />
-        </div>
-
-        <input
-          type="text"
-          name="topic"
-          defaultValue="Sorting Algorithms"
-          placeholder="Specific Topic"
-          required
-          className="border p-2 rounded w-full"
-        />
-
-        <button
-          type="submit"
-          disabled={isStreaming}
-          className="bg-blue-600 text-white px-4 py-2 rounded font-medium disabled:opacity-50 transition-opacity">
-          {isStreaming ? 'Streaming Worksheet...' : 'Generate Worksheet'}
-        </button>
+    <section className="mx-auto max-w-2xl">
+      <h1 className="mb-6 text-2xl font-semibold">Generovat pracovní list</h1>
+      <form onSubmit={handleGenerate} aria-busy={pending}>
+        <fieldset disabled={pending} className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label>
+              Předmět
+              <input name="subject" required className={inputClass} />
+            </label>
+            <label>
+              Ročník
+              <input name="gradeLevel" required className={inputClass} />
+            </label>
+          </div>
+          <label>
+            Téma
+            <input name="topic" required className={inputClass} />
+          </label>
+          <label>
+            Počet otázek
+            <input
+              type="number"
+              name="questionCount"
+              min={1}
+              max={100}
+              defaultValue={10}
+              required
+              className={inputClass}
+            />
+          </label>
+          <fieldset className="grid gap-2 sm:grid-cols-2">
+            <legend className="mb-2">Typy otázek</legend>
+            {Object.entries(questionTypes).map(([type, label]) => (
+              <label key={type} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  name="questionTypes"
+                  value={type}
+                  defaultChecked={
+                    type === 'MultipleChoice' || type === 'ShortAnswer'
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+          <label>
+            Zdrojové materiály (volitelné)
+            <input
+              type="file"
+              multiple
+              accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,.docx,.pptx,.odt,.odp"
+              onChange={(event) => {
+                uploaded.current.clear();
+                setFiles(Array.from(event.currentTarget.files ?? []));
+              }}
+              className={inputClass}
+            />
+          </label>
+          <label>
+            Poznámky pro generování (volitelné)
+            <textarea name="additionalNotes" rows={3} className={inputClass} />
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="includeAnswers" />
+            Přidat správné odpovědi
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="includePoints" />
+            Přidat bodové hodnocení
+          </label>
+          <button
+            type="submit"
+            className="justify-self-start rounded-md bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800 disabled:opacity-60">
+            {pending
+              ? 'Zpracovávám pracovní list…'
+              : 'Vygenerovat pracovní list'}
+          </button>
+        </fieldset>
       </form>
 
       {error && (
-        <div className="mt-6 p-4 bg-red-50 text-red-700 border border-red-200 rounded-lg text-sm">
+        <p role="alert" className="mt-4 rounded-md bg-red-50 p-3 text-red-800">
           {error}
-        </div>
+        </p>
       )}
 
-      {worksheetContent && (
-        <div className="mt-8 p-6 bg-gray-50 border rounded-lg whitespace-pre-wrap text-left shadow-sm leading-relaxed">
-          {worksheetContent}
-        </div>
+      {result && (
+        <article className="mt-8 rounded-lg border border-stone-200 bg-white p-6">
+          <h2 className="mb-4 text-xl font-semibold">
+            {result.worksheet.title}
+          </h2>
+          <ol className="list-decimal space-y-4 pl-5">
+            {result.worksheet.questions.map((question) => (
+              <li key={question.order}>
+                <p className="whitespace-pre-wrap">
+                  {question.prompt}
+                  {result.showPoints && (
+                    <span className="ml-2 text-sm text-stone-600">
+                      ({question.points} b.)
+                    </span>
+                  )}
+                </p>
+                {question.options.length > 0 && (
+                  <ul className="list-disc pl-5">
+                    {question.options.map((option, index) => (
+                      <li key={index}>{option}</li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+          {result.worksheet.questions.some(
+            (question) => question.correctAnswer,
+          ) && (
+            <details className="mt-6 border-t border-stone-200 pt-4">
+              <summary className="cursor-pointer font-medium">
+                Správné odpovědi
+              </summary>
+              <ol className="mt-2 list-decimal space-y-2 pl-5">
+                {result.worksheet.questions
+                  .filter((question) => question.correctAnswer)
+                  .map((question) => (
+                    <li key={question.order} value={question.order}>
+                      {question.correctAnswer}
+                    </li>
+                  ))}
+              </ol>
+            </details>
+          )}
+        </article>
       )}
-    </div>
+    </section>
   );
 }

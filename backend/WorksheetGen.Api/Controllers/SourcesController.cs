@@ -29,7 +29,7 @@ namespace WorksheetGen.Api.Controllers
             "application/vnd.oasis.opendocument.presentation",
         };
 
-        private const long MaxFileSizeBytes = 15 * 1024 * 1024; // 15 MB
+        private const long MaxFileSizeBytes = 50 * 1024 * 1024; // 15 MB
 
         [HttpPost]
         [RequestSizeLimit(MaxFileSizeBytes)]
